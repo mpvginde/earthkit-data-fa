@@ -15,13 +15,17 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest"]
+xarray = ["xarray", "dask[array]"]
+test = ["pytest", "xarray", "dask[array]"]
 
 [project.entry-points."earthkit.data.sources"]
 fa = "earthkit_data_fa:FASource"
 
 [project.entry-points."anemoi.datasets.create.sources"]
 fa = "earthkit_data_fa.anemoi_source:FASource"
+
+[project.entry-points."xarray.backends"]
+fa = "earthkit_data_fa.xarray_backend:FABackendEntrypoint"
 
 [tool.setuptools.packages.find]
 where = ["src"]
