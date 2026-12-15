@@ -172,3 +172,23 @@ def test_guess_can_open(tmp_path):
     assert not entrypoint.guess_can_open(tmp_path)
     assert not entrypoint.guess_can_open(tmp_path / "missing")
     assert xr.backends.plugins.guess_engine(sample("forecast")) == "fa"
+
+
+def test_file_without_validity(monkeypatch, forecast_fields):
+    # climate files carry placeholder dates, which FAFile reads as no base time
+    import earthkit_data_fa.xarray_backend as backend
+
+    class Undated(FAFile):
+        def __init__(self, path):
+            super().__init__(path)
+            self.base_datetime = None
+
+    monkeypatch.setattr(backend, "FAFile", Undated)
+    dataset = xr.open_dataset(sample("forecast"), engine="fa")
+
+    assert "time" not in dataset.dims
+    assert "step" not in dataset.coords
+    assert dataset["TEMPERATURE_ml"].dims == ("hybrid", "y", "x")
+    assert dataset["SURFTEMPERATURE"].dims == ("y", "x")
+    assert np.array_equal(dataset["TEMPERATURE_ml"].sel(hybrid=90).values, reference(forecast_fields, "S090TEMPERATURE"))
+    assert dataset["TEMPERATURE_ml"].isel(hybrid=slice(0, 2), y=0).values.shape == (2, 39)

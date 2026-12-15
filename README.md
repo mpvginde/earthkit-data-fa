@@ -91,8 +91,10 @@ above decoded a value until `to_xarray()` indexed into one of the 87 levels.
 ## Opening FA files directly with xarray
 
 The package also registers an `fa` engine with xarray. It builds the dataset itself, without
-going through earthkit-data's `to_xarray()`, so opening a file only reads its index and frame
-(about 0.2 s for a 2,400-field file), and every variable stays lazy until it is indexed:
+going through earthkit-data's `to_xarray()`, so opening a file only reads its index and frame,
+and every variable stays lazy until it is indexed. On a 2,433-field FullPos file on the ECMWF
+HPC, an open takes about 0.2 s once the process has opened one file; the first open takes about
+2 s more for imports:
 
 ```bash
 uv pip install -e "/path/to/earthkit-data-fa[xarray]"
@@ -152,7 +154,10 @@ ds["TEMPERATURE_pl"].sel(pressure=850).mean(("y", "x")).compute()   # one record
   among the opened variables, in ascending order. A level a variable does not have reads as NaN,
   without touching the file.
 - **Time.** `time` is the valid time, of length 1, so that files concatenate along it; `step`
-  and `forecast_reference_time` lie along it.
+  and `forecast_reference_time` lie along it. A file without a valid date (climate files carry
+  placeholder dates) has no time dimension. A PGD file carries a date that means nothing (one
+  tested says 1992-01-01), so drop it before combining its fields with a forecast:
+  `pgd.isel(time=0, drop=True)`.
 - **Grid.** `x` and `y` are the projection coordinates (metres; degrees on a regular lat-lon
   grid), `latitude` and `longitude` are 2-D, and the scalar `crs` holds the CF grid mapping
   (`pyproj.CRS(...).to_cf()` plus the PROJ string), which every variable names in
@@ -161,9 +166,11 @@ ds["TEMPERATURE_pl"].sel(pressure=850).mean(("y", "x")).compute()   # one record
   (earthkit level types, `"unknown"` for a field without one), `drop_variables`, and `dtype`
   (default `float64`; `"float32"` halves the memory).
 - **Detection.** xarray recognises an FA file by its LFI header, so `engine="fa"` may be left out.
+  `engine=FABackendEntrypoint` (from `earthkit_data_fa.xarray_backend`) skips the search among
+  xarray's installed backends, which imports all of them (cfgrib and eccodes take about 2 s)
+  the first time.
 - **Values and limits** are those of the FieldList: no units, winds as stored, accumulations as
-  stored (see "Limits" below). The first `open_dataset` of a process takes a few seconds more,
-  as xarray loads all its installed backends once.
+  stored (see "Limits" below).
 
 ## Getting at the FA frame metadata
 

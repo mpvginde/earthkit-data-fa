@@ -14,8 +14,8 @@ Layout of the dataset:
 - one dimension per level type (``pressure``, ``hybrid``, ...), holding every level of that type
   in the file. A level that a variable does not have reads as NaN, without touching the file;
 - ``time`` (the valid time, length 1, so that files concatenate along it) with ``step`` and
-  ``forecast_reference_time`` along it. Files without a validity, such as PGD and climate files,
-  have no time dimension;
+  ``forecast_reference_time`` along it. A file without a valid date (climate files carry
+  placeholder dates) has no time dimension;
 - ``x`` and ``y`` in the projection, the 2-D ``latitude`` and ``longitude``, and a CF grid mapping
   ``crs`` that every variable refers to.
 """
