@@ -91,11 +91,28 @@ class FAFile:
         articles = self._read_index()
         self.frame = self._read_frame(articles)
         self.base_datetime, self.step, self.validity = self._read_validity(articles)
-        self.records = self._read_records(articles)
+        self._records = self._read_records(articles)
+
+    @property
+    def records(self):
+        """The records that hold a field, in file order.
+
+        A pickled FAFile leaves them out (see ``__getstate__``); the first use after unpickling
+        reads the index again.
+        """
+        if self._records is None:
+            self._records = self._read_records(self._read_index())
+        return self._records
 
     def __getstate__(self):
+        # Keep what reading a known record needs: the path, the frame and the validity. The index
+        # (and the headers read with it) is most of the pickled size, about 100 KB for a file with
+        # 2400 records, and a dask graph over many files carries a copy per file. Arrays and fields
+        # hold their own records, so a worker does not need it.
         state = self.__dict__.copy()
         state["_fd"] = None
+        state["_records"] = None
+        state["_headers"] = {}
         del state["_lock"]
         return state
 
