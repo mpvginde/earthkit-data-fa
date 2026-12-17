@@ -91,6 +91,17 @@ def test_pickle_reopens_file():
     assert clone.read(record) == expected
 
 
+def test_pickle_leaves_the_index_out():
+    f = FAFile(sample("forecast"))
+    pickled = pickle.dumps(f)
+    assert len(pickled) < len(pickle.dumps(f.records))
+
+    clone = pickle.loads(pickled)
+    spectral = [r for r in f.records if f.header(r).spectral]
+    assert all(clone.header(r).spectral for r in spectral)  # read from the file on first use
+    assert clone.records == f.records  # the index is read again when asked
+
+
 def test_plain_lfi_is_rejected():
     with pytest.raises(ValueError, match="without an FA frame"):
         FAFile(sample("lfi"))

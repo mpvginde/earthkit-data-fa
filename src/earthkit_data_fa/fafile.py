@@ -91,17 +91,41 @@ class FAFile:
         articles = self._read_index()
         self.frame = self._read_frame(articles)
         self.base_datetime, self.step, self.validity = self._read_validity(articles)
-        self.records = self._read_records(articles)
+        self._records = self._read_records(articles)
+
+    @property
+    def records(self):
+        """The records that hold a field, in file order.
+
+        A pickled FAFile leaves them out (see ``__getstate__``); the first use after unpickling
+        reads the index again.
+        """
+        if self._records is None:
+            self._records = self._read_records(self._read_index())
+        return self._records
 
     def __getstate__(self):
+        # Keep what reading a known record needs: the path, the frame and the validity. The index
+        # (and the headers read with it) is most of the pickled size, about 100 KB for a file with
+        # 2400 records, and a dask graph over many files carries a copy per file. Arrays and fields
+        # hold their own records, so a worker does not need it.
         state = self.__dict__.copy()
         state["_fd"] = None
+        state["_records"] = None
+        state["_headers"] = {}
         del state["_lock"]
         return state
 
     def __setstate__(self, state):
         self.__dict__.update(state)
         self._lock = threading.Lock()
+
+    def close(self):
+        """Close the file descriptor; a later read opens the file again."""
+        with self._lock:
+            if self._fd is not None:
+                os.close(self._fd)
+                self._fd = None
 
     def __del__(self):
         if getattr(self, "_fd", None) is not None:
@@ -130,7 +154,7 @@ class FAFile:
     def _read_index(self):
         """Return {article name: (byte offset, byte length)}, holes excluded."""
         header = np.frombuffer(self._pread(22 * 8, 0), ">i8")
-        if header.size != 22 or header[1] != 16 or header[3] != 22:
+        if not _is_lfi_header(header):
             raise ValueError(f"{self.path}: not an FA/LFI file")
 
         sector_bytes = int(header[0]) * 8
@@ -302,6 +326,20 @@ class FAFile:
                 start = 24 + (16 if spectral else 0) + (16 if ngrib >= 2 else 0)
                 is_field = head[start : start + 4] == b"GRIB"
         return Header(ngrib, bool(spectral), nbits, sptrunc, sppow) if is_field else None
+
+
+def _is_lfi_header(header):
+    return header.size == 22 and header[1] == 16 and header[3] == 22
+
+
+def is_lfi(path):
+    """Return whether a file starts with an LFI header, as FA files do. Reads 176 bytes."""
+    try:
+        with open(path, "rb") as file:
+            head = file.read(22 * 8)
+    except OSError:
+        return False
+    return bool(_is_lfi_header(np.frombuffer(head[: len(head) // 8 * 8], ">i8")))
 
 
 def spectral_mmax(nsmax, nmsmax):

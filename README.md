@@ -4,7 +4,8 @@ An [earthkit-data](https://github.com/ecmwf/earthkit-data) source plugin for rea
 files** — the self-describing binary format written by the ALADIN/ARPEGE/AROME/ALARO
 limited-area NWP models — directly as earthkit `Field`s, with correct CRS and grid metadata,
 and without decoding any values until they are actually requested. It also gives
-anemoi-datasets an `fa` source, see [Building anemoi datasets](#building-anemoi-datasets).
+anemoi-datasets an `fa` source, see [Building anemoi datasets](#building-anemoi-datasets), and
+xarray an `fa` engine, see [Opening FA files directly with xarray](#opening-fa-files-directly-with-xarray).
 
 ## earthkit-data and its plugin system
 
@@ -86,6 +87,90 @@ Attributes:
 
 `sel()` and `to_xarray()` are earthkit-data's own, not reimplemented by this plugin; nothing
 above decoded a value until `to_xarray()` indexed into one of the 87 levels.
+
+## Opening FA files directly with xarray
+
+The package also registers an `fa` engine with xarray. It builds the dataset itself, without
+going through earthkit-data's `to_xarray()`, so opening a file only reads its index and frame,
+and every variable stays lazy until it is indexed. On a 2,433-field FullPos file on the ECMWF
+HPC, an open takes about 0.2 s once the process has opened one file; the first open takes about
+2 s more for imports:
+
+```bash
+uv pip install -e "/path/to/earthkit-data-fa[xarray]"
+```
+
+```python
+import xarray as xr
+
+ds = xr.open_dataset("pfABOFABOF+0001", engine="fa")
+ds["TEMPERATURE_pl"].sel(pressure=850)   # reads and decodes one record
+```
+
+```
+<xarray.Dataset> Size: 63MB
+Dimensions:                  (time: 1, pressure: 6, y: 270, x: 300, hybrid: 87)
+Coordinates:
+  * time                     (time) datetime64[ns] 8B 2022-07-22T01:00:00
+    step                     (time) timedelta64[ns] 8B ...
+    forecast_reference_time  (time) datetime64[ns] 8B ...
+  * pressure                 (pressure) int64 48B 200 500 700 850 925 1000
+  * y                        (y) float64 2kB -1.456e+05 -1.446e+05 ... 1.234e+05
+  * x                        (x) float64 2kB -1.495e+05 -1.485e+05 ... 1.495e+05
+    latitude                 (y, x) float64 648kB ...
+    longitude                (y, x) float64 648kB ...
+  * hybrid                   (hybrid) int64 696B 1 2 3 4 5 6 ... 83 84 85 86 87
+    crs                      int32 4B ...
+Data variables:
+    TEMPERATURE_pl           (time, pressure, y, x) float64 4MB ...
+    WIND.U.PHYS_ml           (time, hybrid, y, x) float64 56MB ...
+    MSLPRESSURE              (time, y, x) float64 648kB ...
+    ...
+```
+
+A forecast is opened as one dataset with `open_mfdataset`. With `chunks={}` every record is one
+dask chunk, so a computation decodes only the records it needs, in parallel:
+
+```python
+ds = xr.open_mfdataset(
+    sorted(glob.glob("pfABOFABOF+00??")),
+    engine="fa",
+    combine="nested",
+    concat_dim="time",
+    chunks={},
+    variables=["TEMPERATURE", "SURFPRESSION"],
+)
+ds["TEMPERATURE_pl"].sel(pressure=850).mean(("y", "x")).compute()   # one record per file
+```
+
+- **Names.** A variable on levels gets a suffix for its level type, always, so that a name does
+  not depend on what else the file holds: `_ml` (hybrid), `_pl` (pressure, hPa), `_hl` (height
+  above the ground, m), `_pt` (potential temperature), `_pv` (potential vorticity), `_isot`
+  (isotherm, K: FullPos `KT273...`). A field on a single level keeps its FA name: `MSLPRESSURE`,
+  `CLSTEMPERATURE`, `SFX.T2M`. The FA variable and level type are in the attributes
+  `fa_variable` and `fa_level_type`, the record name of a single-level field in `fa_name`.
+- **Levels.** Each level type is one dimension (`hybrid`, `pressure`, `height`,
+  `potential_temperature`, `potential_vorticity`, `isotherm`) holding every level of that type
+  among the opened variables, in ascending order. A level a variable does not have reads as NaN,
+  without touching the file.
+- **Time.** `time` is the valid time, of length 1, so that files concatenate along it; `step`
+  and `forecast_reference_time` lie along it. A file without a valid date (climate files carry
+  placeholder dates) has no time dimension. A PGD file carries a date that means nothing (one
+  tested says 1992-01-01), so drop it before combining its fields with a forecast:
+  `pgd.isel(time=0, drop=True)`.
+- **Grid.** `x` and `y` are the projection coordinates (metres; degrees on a regular lat-lon
+  grid), `latitude` and `longitude` are 2-D, and the scalar `crs` holds the CF grid mapping
+  (`pyproj.CRS(...).to_cf()` plus the PROJ string), which every variable names in
+  `grid_mapping`.
+- **Options of `open_dataset`:** `variables` (FA variables or output names), `level_type`
+  (earthkit level types, `"unknown"` for a field without one), `drop_variables`, and `dtype`
+  (default `float64`; `"float32"` halves the memory).
+- **Detection.** xarray recognises an FA file by its LFI header, so `engine="fa"` may be left out.
+  `engine=FABackendEntrypoint` (from `earthkit_data_fa.xarray_backend`) skips the search among
+  xarray's installed backends, which imports all of them (cfgrib and eccodes take about 2 s)
+  the first time.
+- **Values and limits** are those of the FieldList: no units, winds as stored, accumulations as
+  stored (see "Limits" below).
 
 ## Getting at the FA frame metadata
 
